@@ -1,6 +1,9 @@
 # Telegram Bot Configuration
 BOT_TOKEN = "YOUR_TELEGRAM_BOT_TOKEN"
 
+# Giphy API Key (for random GIFs)
+GIPHY_API_KEY = "GIPHY_API_KEY_HERE"
+
 # User ID to Name mapping
 # Format: user_id: "Name to display"
 SENDER_NAMES = {

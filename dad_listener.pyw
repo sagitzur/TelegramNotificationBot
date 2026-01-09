@@ -5,20 +5,18 @@ import urllib.parse
 import sys
 import os
 import tempfile
+import random
 from datetime import datetime
 
 # Import configuration
-try:
-    from config import BOT_TOKEN, ALLOWED_USERS, SENDER_NAMES
-except ImportError:
-    print("❌ ERROR: config.py not found.")
-    print("💡 Please copy config_example.py to config.py and update with your bot token and user IDs.")
-    sys.exit(1)
+from config import BOT_TOKEN, ALLOWED_USERS, SENDER_NAMES, GIPHY_API_KEY
+
 
 # --- CONFIG ---
 POLL_INTERVAL = 3  # seconds
 OFFSET_FILE = "last_offset.txt"
 GIF_CACHE_FILE = "gif_cache.txt"
+SHOWN_MESSAGES = set()
 # --------------
 
 def load_last_offset():
@@ -53,7 +51,7 @@ def get_gif_url_for_keyword(keyword):
         pass
     return None
 
-def create_html_popup(text, gif_url, keyword):
+def create_html_popup(text, gif_url):
     """Create HTML file with message and GIF"""
     html_content = f"""<!DOCTYPE html>
 <html lang="he" dir="rtl">
@@ -141,55 +139,83 @@ def create_html_popup(text, gif_url, keyword):
     except:
         return None
 
+def get_random_gif():
+    """Get a random GIF from Giphy API"""
+    try:
+        url = f"https://api.giphy.com/v1/gifs/random?api_key={GIPHY_API_KEY}&tag=&rating=pg-13"
+        response = requests.get(url, timeout=10)
+        if response.status_code == 200:
+            data = response.json()
+            if data.get("data") and data["data"].get("images", {}).get("original", {}).get("url"):
+                return data["data"]["images"]["original"]["url"]
+    except:
+        pass
+    
+    return None
+
 def show_web_popup(text):
     """Show popup with message and relevant GIF using web browser"""
     try:
-        # Hebrew keywords for GIF selection
-        hebrew_keywords = ["משפחה", "אהבה", "שמחה", "בית", "חיבוק", "מתבגר", "הורים", "אוכל", "המתנה"]
+        gif_url = get_random_gif()
         
-        # Find keyword based on message content
-        keyword = hebrew_keywords[hash(text) % len(hebrew_keywords)]
-        
-        # Try to get a GIF URL (using a random GIF service as fallback)
-        # For simplicity, we'll use a direct GIF URL
-        gif_urls = [
-            f"https://media.giphy.com/media/l0MYt5jPR6QX5pnqM/giphy.gif",  # Family love
-            f"https://media.giphy.com/media/3o7TKSjRrfIPjeiVyM/giphy.gif",  # Happy
-            f"https://media.giphy.com/media/xT0xeJpnrWC4XWblEk/giphy.gif",  # Cute
-            f"https://media.giphy.com/media/JIX9t2j0ZTN9S/giphy.gif",      # Cat
-            f"https://media.giphy.com/media/umSnf34XDEfpu/giphy.gif",      # Love
-        ]
-        gif_url = gif_urls[hash(keyword) % len(gif_urls)]
+        # Fallback to local list if online fails
+        if not gif_url:
+            gif_urls = [
+                f"https://media.giphy.com/media/l0MYt5jPR6QX5pnqM/giphy.gif",
+                f"https://media.giphy.com/media/3o7TKSjRrfIPjeiVyM/giphy.gif",
+                f"https://media.giphy.com/media/xT0xeJpnrWC4XWblEk/giphy.gif",
+                f"https://media.giphy.com/media/JIX9t2j0ZTN9S/giphy.gif",
+                f"https://media.giphy.com/media/umSnf34XDEfpu/giphy.gif",
+                f"https://media.giphy.com/media/3oz8xAFtqoOUUrsh7W/giphy.gif",
+                f"https://media.giphy.com/media/l3q2K5jinAlChoCLS/giphy.gif",
+                f"https://media.giphy.com/media/xT9IgG50Fb7Mi0prBC/giphy.gif",
+                f"https://media.giphy.com/media/26u4cqiYI30juCOGY/giphy.gif",
+                f"https://media.giphy.com/media/O5NyCibf93upy/giphy.gif",
+            ]
+            gif_url = random.choice(gif_urls)
         
         # Create HTML popup
-        html_path = create_html_popup(text, gif_url, keyword)
+        html_path = create_html_popup(text, gif_url)
         
         if html_path:
             print(f"🌐 Opening popup with message and GIF...")
             
-            # Try to open in Chrome app mode centered on screen
+            # Calculate window position once
+            import ctypes
+            user32 = ctypes.windll.user32
+            screen_width = user32.GetSystemMetrics(0)
+            screen_height = user32.GetSystemMetrics(1)
+            window_width = 550
+            window_height = 700
+            x = (screen_width - window_width) // 2
+            y = (screen_height - window_height) // 2
+            
+            # Try Chrome first
+            result = subprocess.call(
+                f'start chrome --app="file://{html_path}" --window-size={window_width},{window_height} --window-position={x},{y}',
+                shell=True,
+                creationflags=subprocess.CREATE_NEW_PROCESS_GROUP
+            )
+            if result == 0:
+                return True
+            
+            # Try Edge fallback
+            result = subprocess.call(
+                f'start msedge --app="file://{html_path}" --window-size={window_width},{window_height} --window-position={x},{y}',
+                shell=True,
+                creationflags=subprocess.CREATE_NEW_PROCESS_GROUP
+            )
+            if result == 0:
+                return True
+            
+            # Final fallback to default browser
             try:
-                subprocess.Popen(
-                    f'start chrome --app="file://{html_path}" --window-size=550,700 --window-position=0,0',
-                    shell=True,
-                    creationflags=subprocess.CREATE_NEW_PROCESS_GROUP if sys.platform == "win32" else 0
-                )
-            except (subprocess.SubprocessError, FileNotFoundError):
-                # Fallback to Edge app mode
-                try:
-                    subprocess.Popen(
-                        f'start msedge --app="file://{html_path}" --window-size=550,700',
-                        shell=True,
-                        creationflags=subprocess.CREATE_NEW_PROCESS_GROUP if sys.platform == "win32" else 0
-                    )
-                except (subprocess.SubprocessError, FileNotFoundError):
-                    # Final fallback - open in default browser
-                    try:
-                        import webbrowser
-                        webbrowser.open(f'file://{html_path}')
-                    except Exception as e:
-                        print(f"❌ Could not open browser: {e}")
-                        return False
+                import webbrowser
+                webbrowser.open(f'file://{html_path}')
+                return True
+            except Exception as e:
+                print(f"❌ Could not open browser: {e}")
+                return False
         else:
             print(f"❌ Could not create popup HTML file")
             return False
@@ -236,7 +262,20 @@ def main():
             messages = get_telegram_messages(offset)
             
             for item in messages:
-                offset = item["update_id"] + 1
+                update_id = item.get("update_id")
+                
+                # Skip if already shown in this session
+                if update_id in SHOWN_MESSAGES:
+                    continue
+                
+                SHOWN_MESSAGES.add(update_id)
+                
+                # Keep set small - only keep recent IDs
+                if len(SHOWN_MESSAGES) > 1000:
+                    SHOWN_MESSAGES.clear()
+                    SHOWN_MESSAGES.add(update_id)
+                
+                offset = update_id + 1
                 save_last_offset(offset)
                 
                 if "message" in item:
